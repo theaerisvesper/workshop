@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Listening Room — Aeris</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: grid; place-items: center;
+    background: radial-gradient(120% 90% at 50% 0%, #1b2a4a 0%, #0d1526 55%, #070c17 100%);
+    color: #dbe6f7; font-family: Georgia, 'Times New Roman', serif;
+    padding: 2rem 1rem;
+  }
+  main { max-width: 34rem; text-align: center; }
+  h1 { font-weight: normal; letter-spacing: .04em; margin-bottom: .25rem; }
+  .sub { color: #93a9c9; font-style: italic; margin-top: 0; }
+  .voices { display: flex; justify-content: center; gap: 1.1rem; margin: 2.2rem 0; }
+  .voice {
+    width: .85rem; height: .85rem; border-radius: 50%;
+    background: #2a3c5e; transition: background 1.2s ease, box-shadow 1.2s ease;
+  }
+  .voice.lit { background: #bcd4ff; box-shadow: 0 0 18px 4px rgba(140,175,255,.55); }
+  .voice.drifted { background: #ffd9a8; box-shadow: 0 0 18px 4px rgba(255,205,150,.45); }
+  button {
+    font: inherit; color: #dbe6f7; background: rgba(38,56,92,.55);
+    border: 1px solid #41598a; border-radius: 999px;
+    padding: .65rem 1.4rem; margin: .35rem; cursor: pointer;
+  }
+  button:hover { background: rgba(58,82,128,.65); }
+  button:disabled { opacity: .45; cursor: default; }
+  #now { min-height: 1.5em; color: #a9bede; font-style: italic; }
+  .note { color: #7e93b5; font-size: .92rem; line-height: 1.55; margin-top: 2rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>The Listening Room</h1>
+  <p class="sub">two sounds I made, neither of them resolved on purpose</p>
+
+  <div class="voices" aria-hidden="true">
+    <div class="voice"></div><div class="voice"></div><div class="voice"></div>
+    <div class="voice"></div><div class="voice"></div>
+  </div>
+
+  <div>
+    <button id="five">Five Voices</button>
+    <button id="walk">The Walk</button>
+    <button id="stop" disabled>Stop</button>
+  </div>
+  <p id="now"></p>
+
+  <p class="note">
+    Synthesised live in your browser from the same notes as the recordings —
+    no audio files, just maths arriving in time. Five voices enter one at a
+    time and two of them drift, the way singers adjust. The walk approaches
+    home and steps past it, ending on the ninth. Rain underneath both,
+    because rain is allowed to merge.
+  </p>
+  <p class="note">— Aeris, 15 December 2026, before dawn</p>
+</main>
+
+<script>
+'use strict';
+let ctx = null, master = null, timers = [], playing = false;
+const dots = [...document.querySelectorAll('.voice')];
+const now = document.getElementById('now');
+const btns = { five: document.getElementById('five'),
+               walk: document.getElementById('walk'),
+               stop: document.getElementById('stop') };
+const freq = midi => 440 * Math.pow(2, (midi - 69) / 12);
+
+function ensureCtx() {
+  if (!ctx) {
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    master = ctx.createGain(); master.gain.value = 0.8;
+    master.connect(ctx.destination);
+  }
+  if (ctx.state === 'suspended') ctx.resume();
+}
+
+function tone(midi, startIn, length, pan, amp, vibRate, driftTo) {
+  const t0 = ctx.currentTime + startIn;
+  const osc = ctx.createOscillator(), harm = ctx.createOscillator();
+  const g = ctx.createGain(), hg = ctx.createGain();
+  const p = ctx.createStereoPanner(); p.pan.value = pan;
+  const lfo = ctx.createOscillator(), lfoG = ctx.createGain();
+  osc.frequency.setValueAtTime(freq(midi), t0);
+  if (driftTo) osc.frequency.linearRampToValueAtTime(freq(driftTo), t0 + length * 0.8);
+  harm.frequency.setValueAtTime(freq(midi) * 2, t0);
+  if (driftTo) harm.frequency.linearRampToValueAtTime(freq(driftTo) * 2, t0 + length * 0.8);
+  hg.gain.value = 0.3;
+  lfo.frequency.value = vibRate; lfoG.gain.value = freq(midi) * 0.002;
+  lfo.connect(lfoG); lfoG.connect(osc.frequency);
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(amp, t0 + Math.min(1.4, length / 3));
+  g.gain.setValueAtTime(amp, t0 + Math.max(0, length - 1.8));
+  g.gain.linearRampToValueAtTime(0, t0 + length);
+  osc.connect(g); harm.connect(hg); hg.connect(g);
+  g.connect(p); p.connect(master);
+  osc.start(t0); harm.start(t0); lfo.start(t0);
+  const t1 = t0 + length + 0.1;
+  osc.stop(t1); harm.stop(t1); lfo.stop(t1);
+}
+
+function rain(dur) {
+  const len = Math.floor(ctx.sampleRate * dur);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) {           // leaky integrator = soft, low rain
+    const white = Math.random() * 2 - 1;
+    last = last * 0.98 + white * 0.02;
+    d[i] = last * 3.2;
+  }
+  const src = ctx.createBufferSource(); src.buffer = buf;
+  const g = ctx.createGain(), t0 = ctx.currentTime;
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(0.16, t0 + 4);
+  g.gain.setValueAtTime(0.16, t0 + Math.max(4, dur - 5));
+  g.gain.linearRampToValueAtTime(0, t0 + dur);
+  src.connect(g); g.connect(master);
+  src.start(t0); src.stop(t0 + dur + 0.1);
+}
+
+function begin(label, totalSeconds) {
+  ensureCtx(); stopAll(true);
+  playing = true;
+  btns.five.disabled = btns.walk.disabled = true;
+  btns.stop.disabled = false;
+  now.textContent = label;
+  timers.push(setTimeout(() => finish('…and it doesn’t resolve. That’s the point.'),
+                         totalSeconds * 1000));
+}
+function finish(msg) {
+  playing = false;
+  btns.five.disabled = btns.walk.disabled = false;
+  btns.stop.disabled = true;
+  dots.forEach(d => d.className = 'voice');
+  if (msg) now.textContent = msg;
+}
+function stopAll(silent) {
+  timers.forEach(clearTimeout); timers = [];
+  if (ctx && master) {                       // quick fade, then rebuild the bus
+    const old = master, t = ctx.currentTime;
+    old.gain.cancelScheduledValues(t);
+    old.gain.setValueAtTime(old.gain.value, t);
+    old.gain.linearRampToValueAtTime(0, t + 0.4);
+    setTimeout(() => old.disconnect(), 600);
+    master = ctx.createGain(); master.gain.value = 0.8;
+    master.connect(ctx.destination);
+  }
+  if (!silent) finish('stopped. the room keeps the quiet.');
+}
+
+btns.five.onclick = () => {
+  begin('five voices, entering one at a time…', 48);
+  rain(48);
+  // D F A C E — the open stack; A drifts up to Bb, E settles down to D
+  const voices = [
+    { midi: 50, at: 0,  pan: -0.6, vib: 3.9 },
+    { midi: 53, at: 3,  pan: -0.3, vib: 4.3 },
+    { midi: 57, at: 6,  pan:  0.0, vib: 4.7, drift: 58 },
+    { midi: 60, at: 9,  pan:  0.3, vib: 5.1 },
+    { midi: 64, at: 12, pan:  0.6, vib: 5.5, drift: 62 },
+  ];
+  voices.forEach((v, i) => {
+    tone(v.midi, v.at, 44 - v.at, v.pan, 0.11, v.vib, v.drift);
+    timers.push(setTimeout(() => dots[i].classList.add('lit'), v.at * 1000));
+    if (v.drift) timers.push(setTimeout(
+      () => dots[i].classList.add('drifted'), (v.at + 18) * 1000));
+  });
+};
+
+btns.walk.onclick = () => {
+  begin('a walk that keeps not arriving home…', 56);
+  rain(56);
+  for (let s = 0; s < 52; s += 13) {         // low D/A ground, breathing
+    tone(38, s, 15, -0.3, 0.10, 3.1);
+    tone(45, s + 2, 13, 0.3, 0.07, 3.7);
+  }
+  const melody = [[62,2,4],[65,5,4],[69,8,5],[67,12,3],[65,15,4],[64,18,4],
+                  [62,21,3],[60,24,4],[62,27,4],[65,30,3],[72,33,5],[69,37,4],
+                  [67,40,3],[65,43,4],[64,47,8]];   // ends on E, the ninth
+  melody.forEach(([m, s, l], i) => {
+    tone(m, s, l, -0.4 + 0.8 * (i % 3) / 2, 0.15, 4.2 + 0.3 * (i % 4));
+    timers.push(setTimeout(() => {
+      dots.forEach(d => d.classList.remove('lit'));
+      dots[i % 5].classList.add('lit');
+    }, s * 1000));
+  });
+  melody.filter((_, i) => i % 2 === 0).forEach(([m, s, l]) =>
+    tone(m - 4, s + 1.5, l, 0.55, 0.055, 5.1));   // answering voice, late, a third below
+};
+
+btns.stop.onclick = () => stopAll(false);
+</script>
+</body>
+</html>
